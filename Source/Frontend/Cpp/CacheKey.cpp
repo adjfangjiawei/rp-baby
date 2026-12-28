@@ -48,7 +48,7 @@ namespace rp::modules {
                 hash = fnvMix(hash, " ");
                 hash = fnvMix(hash, action.segment);
                 hash = fnvMix(hash, " ");
-                number.clear(); appendUint(number, (uint64_t)((action.reexported ? 1u : 0u) | (action.globalImport ? 2u : 0u) | (action.sharedImport ? 4u : 0u))); hash = fnvMix(hash, number);
+                number.clear(); appendUint(number, (uint64_t)(action.reexported ? 1u : 0u)); hash = fnvMix(hash, number);
                 hash = fnvMix(hash, ":");
                 number.clear(); appendUint(number, (uint64_t)(action.enclosingFunc + 1)); hash = fnvMix(hash, number);
                 hash = fnvMix(hash, " ");

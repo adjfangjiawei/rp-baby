@@ -30,8 +30,6 @@ namespace rp::modules {
         std::string segment;                    // 所在模块段落路径（点分，空=文件顶层段）
         Location location;
         bool reexported = false;                // ↑ 前缀：import 的成员扁平摊进本段落导出面（仅段落顶层）
-        bool globalImport = false;              // global 前缀（段落块绑定）
-        bool sharedImport = false;              // global shared 前缀（全模块唯一真全局绑定）
         int enclosingFunc = -1;                 // 函数体内 import 的直接所在函数（-1 = 段落顶层）
     };
 

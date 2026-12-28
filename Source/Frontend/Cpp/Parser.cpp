@@ -394,56 +394,7 @@ namespace rp::modules {
             if (atTop) fail(stmt.location, "全局域只能写定义，不能写变量声明");
             if (isWord("global")) fail(stmt.location, "global 变量声明不支持");
             if (isWord("extern")) fail(stmt.location, "extern 变量声明不支持");
-            if (isWord("global")) {
-                ++pos;
-                // global shared：shared 上下文敏感（未保留字），只在后跟变量名且同行时作真全局标记；
-                // 否则 shared 本身是变量名（如 global shared; / global shared:=v）。
-                // := 只提供 shared 语义、不自带 global：global a:=v 的真全局来自 global+:= 组合（见 Variables）。
-                if (isWord("shared") && isNameAt(1) && peek(1).line == peek().line) {
-                    ++pos;
-                    stmt.shared = true;
-                    if (!atTop) fail(stmt.location, "shared 只能在段落顶层写");
-                }
-                if (!isNameAt(0)) fail(locOf(peek()), "global 后应为变量名");
-                stmt.name = std::string(take().text);
-                stmt.lhsParts.push_back(stmt.name);
-                if (isSymbol(":")) {
-                    ++pos;
-                    expectSymbol("=");
-                    stmt.form = VarForm::GlobalAssign;
-                    stmt.colonEq = true;
-                    parseVarValue(stmt);
-                } else if (isSymbol("=")) {
-                    ++pos;
-                    stmt.form = VarForm::GlobalAssign;
-                    parseVarValue(stmt);
-                } else {
-                    stmt.form = VarForm::GlobalSemi;
-                    if (isSymbol(";")) ++pos;
-                }
-            } else if (isWord("extern")) {
-                const Location at = locOf(peek());
-                ++pos;
-                if (!isNameAt(0)) fail(locOf(peek()), "extern 后应为变量名");
-                if (atTop) fail(at, "extern 只能在函数体内声明");
-                stmt.name = std::string(take().text);
-                stmt.lhsParts.push_back(stmt.name);
-                if (isSymbol(".")) fail(stmt.location, "extern 只能写简单变量名");
-                if (isSymbol(":")) {
-                    ++pos;
-                    expectSymbol("=");
-                    stmt.form = VarForm::ExternAssign;
-                    stmt.colonEq = true;
-                    parseVarValue(stmt);
-                } else if (isSymbol("=")) {
-                    ++pos;
-                    stmt.form = VarForm::ExternAssign;
-                    parseVarValue(stmt);
-                } else {
-                    stmt.form = VarForm::ExternDecl;
-                    if (isSymbol(";")) ++pos;
-                }
-            } else {
+            {
                 stmt.lhsParts.push_back(std::string(take().text));
                 while (isSymbol(".") && peek(1).kind == Token::Word) {
                     ++pos;
@@ -453,9 +404,8 @@ namespace rp::modules {
                 if (isSymbol(":")) {
                     ++pos;
                     expectSymbol("=");
-                    if (stmt.lhsParts.size() > 1) fail(stmt.location, "真全局声明只能写简单变量名");
+                    if (stmt.lhsParts.size() > 1) fail(stmt.location, "变量声明只能写简单变量名");
                     stmt.form = VarForm::ColonEq;
-                    stmt.colonEq = true;
                     parseVarValue(stmt);
                 } else if (isSymbol("=")) {
                     ++pos;
@@ -533,15 +483,13 @@ namespace rp::modules {
             if (enclosingFunc >= 0 && reexport) fail(at, "↑ 再导出只能在段落顶层写");
             if (glob || shr) fail(at, "import 不能写 global/shared");
             request.reexported = reexport;
-            request.globalImport = glob;
-            request.sharedImport = shr;
             request.enclosingFunc = enclosingFunc;
             // 变量成员/别名模块/函数内 import 同步登记 ImportBind 语句（绑定单元由 Variables 按源分类落）；
             // 纯 ↑import（无 global/shared）只登记再导出动作、不建裸名绑定语句。
             const auto emitImportVarStmt = [&]() {
                 const bool explicitName = !request.bindName.empty();
-                if (!(enclosingFunc >= 0 || glob || shr || explicitName || request.parts.size() >= 2)) return;
-                if (reexport && !glob && !shr && enclosingFunc < 0) return;
+                if (!(enclosingFunc >= 0 || explicitName || request.parts.size() >= 2)) return;
+                if (reexport && enclosingFunc < 0) return;
                 VarStmt stmt;
                 stmt.enclosingFunc = enclosingFunc;
                 stmt.segment = enclosingFunc >= 0 ? out.functions[(size_t)enclosingFunc].segment : currentFull;
@@ -550,8 +498,6 @@ namespace rp::modules {
                 stmt.form = VarForm::ImportBind;
                 stmt.valueKind = VarValueKind::NoneLit;
                 stmt.lhsParts = request.parts;
-                stmt.shared = shr;
-                stmt.importGlobal = glob;
                 stmt.nameImplicit = !explicitName;
                 stmt.exported = reexport;
                 if (explicitName) {

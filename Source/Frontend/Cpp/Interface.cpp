@@ -1,4 +1,5 @@
-// 接口 v14 二进制序列化/读取（顺序分段解码、全文件尾校验和）与接口索引存储（账本读写、闲置龄剪枝）。
+// 接口 v15 二进制序列化/读取（顺序分段解码、全文件尾校验和）与接口索引存储（账本读写、闲置龄剪枝）。
+// v15 相对 v14：删 global/shared/importGlobal 标志位与 global/extern 变量形态，action 标志只剩再导出。
 // v14 相对 v13：文本三段格式改二进制（varint/长度前缀字符串，见 serializeInterface 处布局注），
 //   体积约为文本 1/4~1/5、解码免逐行分词与逐条校验和；魔数行与配置串同步升版，旧缓存靠新配置目录隔离。
 // v13 相对 v12：格式不变；经再导出层成员导入定性修复（viaReexports 方向 + Variables 分类穿透）
@@ -96,18 +97,18 @@ namespace {
 
 }  // namespace
 
-        // v14 二进制布局（两文件同头，尾随全文件 FNV-1a 64 校验和）：
-        //   魔数行 "rp-module-interface 14\n" / "rp-binding-data 14\n"
+        // v15 二进制布局（两文件同头，尾随全文件 FNV-1a 64 校验和）：
+        //   魔数行 "rp-module-interface 15\n" / "rp-binding-data 15\n"
         //   公共头：str config / str content / str stem / uvarint size / uvarint mtime
         //   .rpmod 段：uvarint 模块数 [zigzag 父 / str 段名 / line / col / zigzag 优先级 /
         //     uvarint 子数 (str 名 / byte 导出 / line / col)...]、uvarint 函数数
         //     [str 名 / str 段 / zigzag 父函数 / byte 导出 / line / col / zigzag 块号]、
         //     uvarint 调用数 [str 段 / zigzag 所在函数 / byte 带括号 / line / col / uvarint 路径段数+str...]、
         //     uvarint 变量数 [str 段 / zigzag 所在函数 / zigzag 块号 / byte 形态 / byte 值形态 /
-        //     byte 标志(1导出2冒号等式4shared8importGlobal16名隐式) / line / col / str 名 /
+        //     byte 标志(1导出16名隐式) / line / col / str 名 /
         //     uvarint lhs段数+str... / uvarint 值段数+str...]
         //   .bnd 段：uvarint 动作数 [byte 是否导入 / line / col / (导入: str 绑定名 / uvarint 路径段数+str... /
-        //     str 引号路径 / str 段 / byte 标志(1再导出2global4shared) / zigzag 所在函数；
+        //     str 引号路径 / str 段 / byte 标志(1再导出) / zigzag 所在函数；
         //     取消导入: uvarint 路径段数+str... / str 段)]
         // 相对 v13 文本格式：无索引段/逐条校验/行切分，顺序解码、单遍全文件校验，
         //   体积约为文本 1/4~1/5（vardecl40000 的 .rpmod 31MB→约 8MB），解码免逐行分词与堆分配。
@@ -125,7 +126,7 @@ namespace {
                 out.reserve(4096 + parsed.declared.size() * 24 + parsed.functions.size() * 24 +
                             parsed.calls.size() * 16 + parsed.variables.size() * 40 + parsed.actions.size() * 24);
             };
-            std::string rpmod = buildHeader("rp-module-interface 14\n");
+            std::string rpmod = buildHeader("rp-module-interface 15\n");
             reserveFor(rpmod);
             putUvarint(rpmod, (uint64_t)parsed.declared.size());
             for (const DeclaredModule& decl : parsed.declared) {
@@ -168,8 +169,7 @@ namespace {
                 putZigzag(rpmod, var.blockId);
                 putByte(rpmod, (unsigned char)var.form);
                 putByte(rpmod, (unsigned char)var.valueKind);
-                putByte(rpmod, (unsigned char)((var.exported ? 1 : 0) | (var.colonEq ? 2 : 0) | (var.shared ? 4 : 0) |
-                                                (var.importGlobal ? 8 : 0) | (var.nameImplicit ? 16 : 0)));
+                putByte(rpmod, (unsigned char)((var.exported ? 1 : 0) | (var.nameImplicit ? 16 : 0)));
                 putUvarint(rpmod, (uint64_t)var.location.line);
                 putUvarint(rpmod, (uint64_t)var.location.col);
                 putStr(rpmod, var.name);
@@ -180,7 +180,7 @@ namespace {
             }
             putU64LE(rpmod, fnvMix(14695981039346656037ULL, std::string_view(rpmod)));
 
-            std::string bnd = buildHeader("rp-binding-data 14\n");
+            std::string bnd = buildHeader("rp-binding-data 15\n");
             reserveFor(bnd);
             putUvarint(bnd, (uint64_t)parsed.actions.size());
             for (const Action& action : parsed.actions) {
@@ -193,8 +193,7 @@ namespace {
                     for (const std::string& part : action.parts) putStr(bnd, part);
                     putStr(bnd, action.path);
                     putStr(bnd, action.segment);
-                    putByte(bnd, (unsigned char)((action.reexported ? 1 : 0) | (action.globalImport ? 2 : 0) |
-                                                  (action.sharedImport ? 4 : 0)));
+                    putByte(bnd, (unsigned char)(action.reexported ? 1 : 0));
                     putZigzag(bnd, action.enclosingFunc);
                 } else {
                     putUvarint(bnd, (uint64_t)action.parts.size());
@@ -254,8 +253,8 @@ namespace {
                 const size_t nl = whole.find('\n');
                 if (nl == std::string_view::npos || whole.size() < nl + 1 + 8) return false;
                 const std::string_view magic = whole.substr(0, nl);
-                const bool isBinding = magic == "rp-binding-data 14";
-                if (!isBinding && magic != "rp-module-interface 14") return false;
+                const bool isBinding = magic == "rp-binding-data 15";
+                if (!isBinding && magic != "rp-module-interface 15") return false;
                 BinCursor cur{whole.data() + nl + 1, whole.data() + whole.size() - 8};
                 if (cur.str() != configHashHexImpl()) return false;
                 data.content = cur.str();
@@ -285,10 +284,8 @@ namespace {
                             action.path = cur.str();
                             action.segment = cur.str();
                             const unsigned char flags = cur.byte();
-                            if ((flags & ~7u) != 0) cur.ok = false;
+                            if ((flags & ~1u) != 0) cur.ok = false;
                             action.reexported = (flags & 1) != 0;
-                            action.globalImport = (flags & 2) != 0;
-                            action.sharedImport = (flags & 4) != 0;
                             action.enclosingFunc = cur.zigzagInt();
                         } else {
                             action.parts = readParts();
@@ -360,13 +357,10 @@ namespace {
                         const unsigned char form = cur.byte();
                         const unsigned char vkind = cur.byte();
                         const unsigned char flags = cur.byte();
-                        if (form > 7 || vkind > 4 || (flags & ~31u) != 0) cur.ok = false;
+                        if (form > 3 || vkind > 4 || (flags & ~17u) != 0) cur.ok = false;
                         var.form = static_cast<VarForm>(form);
                         var.valueKind = static_cast<VarValueKind>(vkind);
                         var.exported = (flags & 1) != 0;
-                        var.colonEq = (flags & 2) != 0;
-                        var.shared = (flags & 4) != 0;
-                        var.importGlobal = (flags & 8) != 0;
                         var.nameImplicit = (flags & 16) != 0;
                         var.location = {"", cur.uvarintInt(), cur.uvarintInt()};
                         var.name = cur.str();
