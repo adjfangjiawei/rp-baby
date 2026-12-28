@@ -12,4 +12,4 @@
 ## 先定
 
 - 函数不再是模板，参数类型必须写出来。
-- 必须有 `main` 函数，签名定死：`main int argc ↓,string[] *argv ↓,int ret ↑{}`。
+- 必须有 `main` 函数，签名定死：`main int argc ↓,string[] argv ↓,int ret ↑{}`。
